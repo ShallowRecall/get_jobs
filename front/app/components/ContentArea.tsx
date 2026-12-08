@@ -9,6 +9,7 @@ export default function ContentArea({ children }: { children: ReactNode }) {
   const accentClass = useMemo(() => {
     switch (pathname) {
       case '/boss':
+      case '/boss/excel':
         return 'accent-teal'
       case '/liepin':
         return 'accent-orange'

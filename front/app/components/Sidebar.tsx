@@ -27,7 +27,7 @@ export default function Sidebar() {
     const check = async () => {
       if (checking) return
       setChecking(true)
-      const baseUrl = process.env.API_BASE_URL || `${API_BASE}`
+      const baseUrl = API_BASE || window.location.origin
 
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 3000)
@@ -71,6 +71,7 @@ export default function Sidebar() {
 
   const platformGroup = [
     { href: '/boss', icon: BiBriefcase, label: 'Boss直聘', color: 'text-indigo-300' },
+    { href: '/boss/excel', icon: BiTask, label: 'Excel 代投', color: 'text-teal-300' },
     { href: '/liepin', icon: BiSearch, label: '猎聘', color: 'text-purple-300' },
     { href: '/51job', icon: BiTask, label: '51job', color: 'text-blue-300' },
     { href: '/zhilian', icon: BiUserCircle, label: '智联招聘', color: 'text-cyan-300' },
@@ -192,7 +193,7 @@ export default function Sidebar() {
           <div className="space-y-2">
             {platformGroup.map((item, index) => {
               const Icon = item.icon
-              const isActive = pathname === item.href
+              const isActive = item.href === '/boss/excel' ? pathname.startsWith('/boss/excel') : pathname === item.href
               return (
                 <motion.div
                   key={item.href}

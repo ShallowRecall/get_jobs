@@ -43,6 +43,7 @@ dependencies {
     implementation("com.baomidou:mybatis-plus-generator:3.5.9")
     implementation("org.freemarker:freemarker:2.3.32")
     implementation("org.json:json:20231013")
+    implementation("org.apache.poi:poi-ooxml:5.4.1")
     implementation("io.github.cdimascio:dotenv-java:2.2.0")
     implementation("jakarta.annotation:jakarta.annotation-api:2.1.1")
     implementation("org.springframework.boot:spring-boot-starter-actuator")

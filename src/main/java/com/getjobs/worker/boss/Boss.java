@@ -1185,6 +1185,187 @@ public class Boss {
     
 
     /**
+     * 按指定 Boss 岗位详情链接发送 Excel 中的自定义话术。
+     * 上传 Excel 只做预览；只有用户在页面确认后才会调用此方法。
+     */
+    @SneakyThrows
+    public boolean submitByUrl(String detailUrl, Job job, String messageOverride) {
+        if (detailUrl == null || !detailUrl.startsWith("https://www.zhipin.com/job_detail/")) {
+            log.warn("非法 Boss 岗位详情链接，跳过：{}", detailUrl);
+            return false;
+        }
+        if (job == null) job = new Job();
+        if (shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get())) return false;
+        if (Boolean.TRUE.equals(config.getDebugger())) {
+            log.info("调试模式：仅预览指定岗位，不投递 | 岗位：{}", job.getJobName());
+            return false;
+        }
+        return submitDetail(detailUrl, job, messageOverride);
+    }
+
+    @SneakyThrows
+    private boolean submitDetail(String detailUrl, Job job, String messageOverride) {
+        // 2. 在新窗口打开详情页
+        Page detailPage = page.context().newPage();
+        try (BossChatNavigator navigator = new BossChatNavigator(detailPage)) {
+            detailPage.navigate(detailUrl);
+            PlaywrightUtil.sleep(1);
+
+            // 3. 根据开关选择是否允许对已沟通过的Boss再次发送消息
+            Locator chatBtn = detailPage.locator("a.btn-startchat, a.op-btn-chat");
+            boolean foundChatBtn = false;
+            boolean repeatChat = false;
+            String repeatMessage = null;
+            for (int i = 0; i < 5; i++) {
+                if (shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get())) {
+                    log.info("停止指令已触发，结束查找聊天按钮 | 公司：{} | 岗位：{}", job.getCompanyName(), job.getJobName());
+                    try { detailPage.close(); } catch (Exception ignore) {}
+                    return false;
+                }
+                if (chatBtn.count() > 0) {
+                    String buttonText = chatBtn.first().textContent();
+                    if (buttonText != null && buttonText.contains("继续沟通")
+                            && !Boolean.TRUE.equals(config.getAllowRepeatChat())) {
+                        log.info("已关闭重复沟通，跳过已沟通Boss | 公司：{} | 岗位：{}", job.getCompanyName(), job.getJobName());
+                        try { detailPage.close(); } catch (Exception ignore) {}
+                        return false;
+                    }
+                    if (buttonText != null && (buttonText.contains("立即沟通")
+                            || (buttonText.contains("继续沟通") && Boolean.TRUE.equals(config.getAllowRepeatChat())))) {
+                        foundChatBtn = true;
+                        repeatChat = buttonText.contains("继续沟通");
+                        break;
+                    }
+                }
+                PlaywrightUtil.sleep(1);
+            }
+            if (!foundChatBtn) {
+                log.warn("未找到可用的沟通按钮，跳过岗位: {}", job.getJobName());
+                // 关闭详情页
+                try {
+                    detailPage.close();
+                } catch (Exception ignore) {
+                }
+                return false;
+            }
+            if (repeatChat && !isValidString(messageOverride)) {
+                repeatMessage = config.randomRepeatChatMessage();
+                if (repeatMessage == null) {
+                    log.info("重复沟通消息列表为空，跳过岗位：{}", job.getJobName());
+                    try { detailPage.close(); } catch (Exception ignore) {}
+                    return false;
+                }
+            }
+            BossChatNavigator.Chat chat = navigator.open(chatBtn.first(), repeatChat,
+                    Boolean.TRUE.equals(config.getAllowRepeatChat()), shouldStopCallback, 20_000);
+            if (chat == null) return false;
+            detailPage = chat.page();
+            repeatChat = chat.repeat();
+            // 重复沟通状态由岗位按钮决定，通知框本身不代表旧会话。
+            if (repeatChat && !isValidString(messageOverride) && repeatMessage == null) {
+                repeatMessage = config.randomRepeatChatMessage();
+                if (repeatMessage == null) {
+                    log.info("重复沟通消息列表为空，跳过岗位：{}", job.getJobName());
+                    return false;
+                }
+            }
+            Locator inputLocator = chat.input();
+
+            // 5. AI智能生成打招呼语
+            String aiMessage = null;
+            if (!repeatChat && messageOverride == null && Boolean.TRUE.equals(config.getEnableAI())) {
+                String jd = job.getJobInfo();
+                if (jd != null && !jd.isEmpty()) {
+                    AiMessageDecision decision = generateAiMessage("", job.getJobName(), jd);
+                    if (decision.skipCurrentJob()) {
+                        log.info("AI返回false，跳过当前岗位投递 | 公司：{} | 岗位：{}",
+                                job.getCompanyName(), job.getJobName());
+                        if (progressCallback != null) {
+                            progressCallback.accept("AI判断不匹配，跳过当前岗位：" + job.getJobName(), 0, 0);
+                        }
+                        try { detailPage.close(); } catch (Exception ignore) {}
+                        return false;
+                    }
+                    aiMessage = decision.message();
+                }
+            }
+            String message = isValidString(messageOverride)
+                    ? messageOverride
+                    : (repeatChat ? repeatMessage : (isValidString(aiMessage) ? aiMessage : config.getSayHi()));
+
+            // 6. 输入打招呼语
+            Locator input = inputLocator.first();
+            input.click();
+            Object tagObj = input.evaluate("el => el.tagName.toLowerCase()");
+            if (tagObj instanceof String && ((String) tagObj).equals("textarea")) {
+                input.fill(message);
+            } else {
+                // 对 contenteditable 节点写入文本并派发 input 事件
+                input.evaluate("(el, msg) => { el.innerText = msg; el.dispatchEvent(new Event('input')); }", message);
+            }
+
+            // 7. 点击发送按钮（div.send-message 或 button.btn-send）
+            Locator sendText = detailPage.locator("div.send-message, button[type='send'].btn-send, button.btn-send");
+            boolean sendSuccess = false;
+            if (sendText.count() > 0) {
+                sendText.first().click();
+                PlaywrightUtil.sleep(1);
+                sendSuccess = true;
+            } else {
+                log.warn("未找到发送按钮，自动跳过！岗位：{}", job.getJobName());
+            }
+
+            // 8. 发送图片简历（可选）
+            boolean imgResume = false;
+            if (sendSuccess && Boolean.TRUE.equals(config.getSendImgResume())) {
+                imgResume = sendImageResume(detailPage);
+            }
+
+            log.info("投递完成 | 公司：{} | 岗位：{} | 薪资：{} | 招呼语：{} | 图片简历：{}", job.getCompanyName(), job.getJobName(), job.getSalary(), message, imgResume ? "已发送" : "未发送");
+
+            // 9. 关闭新打开的详情页
+            try {
+                detailPage.close();
+            } catch (Exception ignore) {
+            }
+            PlaywrightUtil.sleep(1);
+
+            // 10. 更新数据库投递状态 & 成功投递加入结果
+            if (sendSuccess) {
+                // 从详情链接提取 encrypt_id，并映射到 encrypt_user_id
+                String encryptId = extractEncryptId(detailUrl);
+                String encryptUserId = encryptId != null ? encryptIdToUserId.get(encryptId) : null;
+                if (encryptId != null && encryptUserId != null) {
+                    try {
+            bossService.updateDeliveryStatus(encryptId, encryptUserId, "已投递");
+                        log.info("投递成功 | 公司：{} | 岗位：{} | encryptId：{} | encryptUserId：{}", job.getCompanyName(), job.getJobName(), encryptId, encryptUserId);
+                    } catch (Exception e) {
+                        log.warn("更新投递状态为已投递失败：{}", e.getMessage());
+                    }
+                } else {
+                    log.debug("未能找到 encryptId/encryptUserId 用于更新投递状态，detailUrl: {}", detailUrl);
+                }
+                resultList.add(job);
+            } else {
+                // 若发生发送失败，也进行状态更新
+                String encryptId = extractEncryptId(detailUrl);
+                String encryptUserId = encryptId != null ? encryptIdToUserId.get(encryptId) : null;
+                if (encryptId != null && encryptUserId != null) {
+                    try {
+            bossService.updateDeliveryStatus(encryptId, encryptUserId, "投递失败");
+                        log.warn("投递失败 | 公司：{} | 岗位：{} | encryptId：{} | encryptUserId：{}", job.getCompanyName(), job.getJobName(), encryptId, encryptUserId);
+                    } catch (Exception e) {
+                        log.warn("更新投递状态为投递失败异常：{}", e.getMessage());
+                    }
+                }
+            }
+            return sendSuccess;
+        }
+    }
+
+
+
+    /**
      * 注册页面响应监听：拦截 /wapi/zpgeek/job/detail.json 请求并解析写库
      */
     private void attachJobDetailResponseListener() {
