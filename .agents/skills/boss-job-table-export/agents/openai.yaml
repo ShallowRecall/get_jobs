@@ -1,0 +1,4 @@
+interface:
+  display_name: "BOSS Job Table Export"
+  short_description: "Collect BOSS posts into the get_jobs job table"
+  default_prompt: "Use $boss-job-table-export to collect today's new BOSS posts and deliver the next version of the job table."

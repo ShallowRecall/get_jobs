@@ -69,6 +69,9 @@ dist/
 # 持久化浏览器用户数据（含登录态，绝对不能提交）
 browser-data/
 
+# 岗位表技能的本机工作区（简历、已看清单、打招呼话术），绝不能提交
+boss-job-table/
+
 # VitePress Documentation
 docs/node_modules/
 docs/.vitepress/cache/
